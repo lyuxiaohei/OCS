@@ -1,31 +1,71 @@
 # -*- coding: utf-8 -*-
-"""PRD-客服工单-V0.7.md → 独立发布 HTML(样式参考 汽车物流包装租赁 P1-R01 需求框架)。"""
+"""PRD-客服工单-V0.9.md → 独立发布的单文件 HTML 阅读版(内联 mermaid)。
+
+用法(默认读取脚本所在目录的 V0.9 md,生成同名 html):
+    python md2html.py
+    python md2html.py <src.md> [dst.html]
+
+红线(项目记录,生成后由脚本自身断言):
+  1. 内联 mermaid 的 <script> 区不得出现字面量 </body> — 统一转义为 <\\x2Fbody>
+     (托管平台按 </body> 注入脚本,脚本内出现字面量会注入错位,页面底部出现源码乱码)。
+     校验:整个文件只剩 1 处 </body>,且位于文件末尾的真实闭合标签处。
+  2. 右下角保留「返回原型」按钮 <a href="../index.html">,fixed 定位(在「由 ZCode 托管」徽章上方)。
+"""
 import io
 import re
 import sys
+import tempfile
+from pathlib import Path
 
 import markdown
 
 sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 
-SRC = r'D:\工作台-吕道远\5-【ACTIVE】在线客服\prototype\PRD\客服工单\PRD-客服工单-V0.7.md'
-DST = r'D:\工作台-吕道远\5-【ACTIVE】在线客服\prototype\PRD\客服工单\PRD-客服工单-V0.7.html'
-MERMAID = r'C:\Users\Administrator\AppData\Local\Temp\mermaid.min.js'
+BASE = Path(__file__).resolve().parent
+DEFAULT_SRC = BASE / 'PRD-客服工单-V0.9.md'
+DEFAULT_DST = BASE / 'PRD-客服工单-V0.9.html'
 
-md_text = io.open(SRC, encoding='utf-8').read()
+TITLE = '客服工单 PRD V0.9 — 商城运营后台'
+FOOTER = ('PRD-客服工单-V0.9 · 2026-11-05 · 评审稿(原型同步修订) · '
+          '由 Markdown 原稿生成,修订请改 md 后重新转换')
+
+src = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else DEFAULT_SRC
+dst = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else (
+    DEFAULT_DST if len(sys.argv) == 1 else src.with_suffix('.html'))
+
+
+def find_mermaid_js():
+    candidates = [
+        BASE / 'mermaid.min.js',                      # 推荐:与脚本同目录
+        Path(tempfile.gettempdir()) / 'mermaid.min.js',
+    ]
+    for p in candidates:
+        if p.is_file():
+            return p
+    raise SystemExit(
+        '找不到 mermaid.min.js,请放到脚本同目录: ' + str(BASE / 'mermaid.min.js'))
+
+
+if not src.is_file():
+    raise SystemExit('找不到 Markdown 源文件: ' + str(src))
+
+md_text = io.open(src, encoding='utf-8').read()
 
 body = markdown.markdown(md_text, extensions=['tables', 'fenced_code', 'toc'])
 
-# mermaid 代码块 → <div class="mermaid">(mermaid@10 startOnLoad 自动渲染;离线失败时显示源码)
+
+# mermaid 代码块 → <div class="mermaid">(mermaid startOnLoad 自动渲染;离线失败时显示源码)
 def mermaid_repl(m):
     return '<div class="mermaid">' + m.group(1) + '</div>'
 
+
 body = re.sub(
     r'<pre><code class="language-mermaid">([\s\S]*?)</code></pre>',
-    lambda m: mermaid_repl(m),
+    mermaid_repl,
     body,
 )
-# 其余代码块包 details 折叠(参考样式组件)
+# 其余代码块包 details 折叠
 body = re.sub(
     r'<pre><code(?: class="language-([\w-]+)")?>([\s\S]*?)</code></pre>',
     lambda m: ('<details><summary>代码 / 结构(' + (m.group(1) or 'text') + ')</summary><pre><code>'
@@ -41,10 +81,13 @@ toc_html = ''.join(
 toc_block = ('<details class="toc"><summary>目录(点击展开,{0} 章)</summary><ol>{1}</ol></details>'
              .format(len(toc_items), toc_html)) if toc_items else ''
 
-mermaid_js = io.open(MERMAID, encoding='utf-8').read()
-# 内联安全转义:字符串字面量中的 <!-- 会扰乱 HTML script 解析状态机,\x21 等价 ! 且字符串值不变
+mermaid_js = io.open(find_mermaid_js(), encoding='utf-8').read()
+# 内联安全转义 1:字符串字面量中的 <!-- 会扰乱 HTML script 解析状态机,\x21 等价 ! 且字符串值不变
 mermaid_js = mermaid_js.replace('"<!-->"', '"<\\x21-->"').replace('"<!---->"', '"<\\x21---->"')
 assert '<!--' not in mermaid_js, '仍有未转义的 <!--'
+# 内联安全转义 2(红线):字面量 </body> 会被托管平台误当页面结尾注入,\x2F 等价 / 且字符串值不变
+mermaid_js = mermaid_js.replace('</body>', '<\\x2Fbody>')
+assert '</body>' not in mermaid_js, '仍有未转义的 </body>'
 
 CSS = '''
 :root{--ink:#111827;--muted:#6b7280;--accent:#2563eb;--line:#e5e7eb;--soft:#f8fafc}
@@ -88,20 +131,29 @@ html = '''<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>客服工单 PRD V0.7 — 商城运营后台</title>
+<title>''' + TITLE + '''</title>
 <style>''' + CSS + '''</style>
 </head>
 <body><div class="page">
 ''' + toc_block + '''
 ''' + body + '''
-<div class="footer">PRD-客服工单-V0.7 · 2026-09-01 · 评审稿(开发评审后修订) · 由 Markdown 原稿生成,修订请改 md 后重新转换</div>
+<div class="footer">''' + FOOTER + '''</div>
 </div>
 <script>''' + mermaid_js + '''</script>
 <script>mermaid.initialize({startOnLoad:true,theme:'neutral',flowchart:{useMaxWidth:true}});</script>
+
+<a href="../index.html" aria-label="返回原型" style="position:fixed;right:20px;bottom:56px;z-index:999;display:inline-flex;align-items:center;padding:7px 16px;border-radius:999px;background:#fff;border:1px solid #d0d3d9;color:#1f2329;font-size:12px;font-weight:600;text-decoration:none;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.10);transition:border-color .15s" onmouseover="this.style.borderColor='#1f2329'" onmouseout="this.style.borderColor='#d0d3d9'">返回原型</a>
 </body>
 </html>
 '''
 
-io.open(DST, 'w', encoding='utf-8', newline='\n').write(html)
-print('SAVED:', DST)
-print('size:', round(len(html.encode("utf-8")) / 1024 / 1024, 2), 'MB |', '章节数:', len(toc_items))
+# 生成后红线自检:全文件只剩末尾 1 处 </body>,且没有脚本内的字面量漏网
+assert html.count('</body>') == 1, '红线失败: </body> 出现 %d 处' % html.count('</body>')
+assert html.rstrip().endswith('</body>\n</html>'), '红线失败: </body> 不在文件末尾'
+assert '<a href="../index.html"' in html, '红线失败: 缺少「返回原型」按钮'
+
+io.open(dst, 'w', encoding='utf-8', newline='\n').write(html)
+print('SRC:', src)
+print('SAVED:', dst)
+print('size:', round(len(html.encode("utf-8")) / 1024 / 1024, 2), 'MB |',
+      '章节数:', len(toc_items), '| mermaid 块:', body.count('<div class="mermaid">'))
